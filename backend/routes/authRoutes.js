@@ -1,12 +1,13 @@
 const express = require("express");
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
-const pool = require("../config/db");
+const { User } = require("../models");  // Sequelize User model import
+const { Op } = require("sequelize");    // for OR conditions
 
 const router = express.Router();
 const JWT_SECRET = process.env.JWT_SECRET || "fallback_secret_key";
 
-// REGISTER
+//  REGISTER 
 router.post("/register", async (req, res) => {
   try {
     const { username, email, password } = req.body;
@@ -15,21 +16,22 @@ router.post("/register", async (req, res) => {
       return res.status(400).json({ error: "All fields are required" });
     }
 
-    const [existing] = await pool.execute(
-      "SELECT id FROM users WHERE username = ? OR email = ?",
-      [username, email]
-    );
+    // Check if user already exists
+    const existing = await User.findOne({
+      where: {
+        [Op.or]: [{ username }, { email }]
+      }
+    });
 
-    if (existing.length > 0) {
-      return res.status(400).json({ error: "Username or email already exists" });
+    if (existing) {
+      return res.status(400).json({ error: "Username or Email already exists" });
     }
 
+    // Hash password
     const hashedPassword = await bcrypt.hash(password, 12);
 
-    await pool.execute(
-      "INSERT INTO users (username, email, password) VALUES (?, ?, ?)",
-      [username, email, hashedPassword]
-    );
+    // Save user in DB
+    await User.create({ username, email, password: hashedPassword });
 
     res.json({ message: "User registered successfully" });
   } catch (error) {
@@ -37,27 +39,30 @@ router.post("/register", async (req, res) => {
   }
 });
 
-// LOGIN
+// LOGIN 
 router.post("/login", async (req, res) => {
   try {
     const { username, password } = req.body;
 
-    const [rows] = await pool.execute(
-      "SELECT * FROM users WHERE username = ? OR email = ?",
-      [username, username]
-    );
+    // Find user by username OR email
+    const user = await User.findOne({
+      where: {
+        [Op.or]: [{ username }, { email: username }]
+      }
+    });
 
-    if (rows.length === 0) {
+    if (!user) {
       return res.status(400).json({ error: "User not found" });
     }
 
-    const user = rows[0];
+    // Compare password
     const isMatch = await bcrypt.compare(password, user.password);
 
     if (!isMatch) {
       return res.status(400).json({ error: "Invalid credentials" });
     }
 
+    // Generate JWT
     const token = jwt.sign({ userId: user.id }, JWT_SECRET, { expiresIn: "24h" });
 
     res.json({ message: "Login successful", token });

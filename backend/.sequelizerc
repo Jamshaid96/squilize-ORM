@@ -1,0 +1,18 @@
+// This file tells Sequelize where to find configuration files and folders
+// Place this file in the root of your backend folder
+
+const path = require('path');
+
+module.exports = {
+  // Path to config file
+  'config': path.resolve('config', 'config.json'),
+  
+  // Path to models folder
+  'models-path': path.resolve('models'),
+  
+  // Path to seeders folder (for sample data)
+  'seeders-path': path.resolve('seeders'),
+  
+  // Path to migrations folder
+  'migrations-path': path.resolve('migrations')
+};
