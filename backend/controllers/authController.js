@@ -1,14 +1,15 @@
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
-const { dbGet, dbRun } = require("../utils/dbHelpers");
+const { User } = require("../models"); // Sequelize model import
 
 const JWT_SECRET = process.env.JWT_SECRET || "fallback_secret_key";
 
-// Register
+//  REGISTER 
 exports.register = async (req, res) => {
   try {
     const { username, email, password } = req.body;
 
+    // validation
     if (!username || !email || !password) {
       return res.status(400).json({ error: "Username, email, and password are required" });
     }
@@ -18,27 +19,31 @@ exports.register = async (req, res) => {
       return res.status(400).json({ error: "Invalid email format" });
     }
 
-    const existingUser = await dbGet(
-      "SELECT id FROM users WHERE username = ? OR email = ?",
-      [username.toLowerCase(), email.toLowerCase()]
-    );
+    // check if user already exists
+    const existingUser = await User.findOne({
+      where: {
+        [User.sequelize.Op.or]: [
+          { username: username.toLowerCase() },
+          { email: email.toLowerCase() },
+        ],
+      },
+    });
 
     if (existingUser) {
       return res.status(400).json({ error: "Username or email already exists" });
     }
 
+    // hash password
     const hashedPassword = await bcrypt.hash(password, 12);
 
-    const result = await dbRun(
-      "INSERT INTO users (username, email, password) VALUES (?, ?, ?)",
-      [username.toLowerCase(), email.toLowerCase(), hashedPassword]
-    );
+    // create new user
+    const newUser = await User.create({
+      username: username.toLowerCase(),
+      email: email.toLowerCase(),
+      password: hashedPassword,
+    });
 
-    const newUser = await dbGet(
-      "SELECT id, username, email, created_at FROM users WHERE id = ?",
-      [result.insertId]
-    );
-
+    // generate JWT
     const token = jwt.sign(
       { userId: newUser.id, username: newUser.username },
       JWT_SECRET,
@@ -48,14 +53,20 @@ exports.register = async (req, res) => {
     res.status(201).json({
       message: "User registered successfully",
       token,
-      user: newUser,
+      user: {
+        id: newUser.id,
+        username: newUser.username,
+        email: newUser.email,
+        
+      },
     });
   } catch (error) {
+    console.error("Register error:", error);
     res.status(500).json({ error: "Server error during registration" });
   }
 };
 
-//  Login
+//  LOGIN
 exports.login = async (req, res) => {
   try {
     const { username, password } = req.body;
@@ -64,22 +75,36 @@ exports.login = async (req, res) => {
       return res.status(400).json({ error: "Username and password are required" });
     }
 
-    const user = await dbGet(
-      "SELECT * FROM users WHERE (username = ? OR email = ?) AND is_active = 1",
-      [username.toLowerCase(), username.toLowerCase()]
-    );
+    // find user by username or email (active only)
+    const user = await User.findOne({
+      where: {
+        [User.sequelize.Op.and]: [
+          {
+            [User.sequelize.Op.or]: [
+              { username: username.toLowerCase() },
+              { email: username.toLowerCase() },
+            ],
+          },
+          { is_active: 1 },
+        ],
+      },
+    });
 
     if (!user) {
       return res.status(401).json({ error: "Invalid credentials - User not found" });
     }
 
+    // check password
     const isPasswordValid = await bcrypt.compare(password, user.password);
     if (!isPasswordValid) {
       return res.status(401).json({ error: "Invalid credentials - Wrong password" });
     }
 
-    await dbRun("UPDATE users SET last_login = NOW() WHERE id = ?", [user.id]);
+    // update last login
+    user.lastLogin = new Date();
+    await user.save();
 
+    // generate JWT
     const token = jwt.sign(
       { userId: user.id, username: user.username },
       JWT_SECRET,
@@ -93,11 +118,11 @@ exports.login = async (req, res) => {
         id: user.id,
         username: user.username,
         email: user.email,
-        createdAt: user.created_at,
-        lastLogin: user.last_login,
+        lastLogin: user.lastLogin,
       },
     });
   } catch (error) {
+    console.error("Login error:", error);
     res.status(500).json({ error: "Server error during login" });
   }
 };
